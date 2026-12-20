@@ -17,10 +17,10 @@
 - 某区块某项的上限为：
 
   ```text
-  上限 = floor(原有方块数 × 该项百分比 / 100)
+  上限 = max(minimum-limit, floor(原有方块数 × 该项百分比 / 100))
   ```
 
-  百分比最小步进为 0.01%，最大 100%，向下取整（结果可能是 0）。
+  百分比最小步进为 0.01%，最大 100%，百分比部分向下取整；之后与 `minimum-limit`（默认 15）取较大值，所以最终上限不会低于最低额度（把 `minimum-limit` 设为 0 可关闭下限）。
 - 某个区块的额度用满后，只限制**该区块内**的行为；其他区块不受影响。
 - 破坏侧在计数已经达到上限时拒绝下一次自然破坏；放置侧若本次放置会让计数超过上限，则整次放置被拒绝。
 
@@ -86,13 +86,16 @@
 ```properties
 break-limit-percent=0.25
 place-limit-percent=0.25
+minimum-limit=15
 ```
 
 - `break-limit-percent`：单个维度、单个区块中，尚未修复的自然破坏记录上限占原有方块数的百分比。
 - `place-limit-percent`：单个维度、单个区块中，活跃的玩家放置记录上限占原有方块数的百分比。
+- `minimum-limit`：破坏和放置两项额度共用的最低值，默认 `15`。最终上限为 `max(minimum-limit, floor(原有方块数 × 百分比 / 100))`；无论百分比算出的结果多小，两项额度都不会低于它。
 - 默认值 `0.25%` 约相当于此前固定 64 条默认值的量级（例如 25,129 个原有方块的 0.25% 向下取整为 62）。
-- 可填 `0.01` 到 `100` 之间的数，最多两位小数；否则回退到默认值并在日志中警告。修改后需要重启服务端。
-- 降低百分比会立即让已有计数达到或超过新上限的区块进入封禁状态；基线不受影响。
+- `break-limit-percent` 和 `place-limit-percent` 可填 `0.01` 到 `100` 之间的数，最多两位小数；否则回退到默认值并在日志中警告。修改后需要重启服务端。
+- `minimum-limit` 必须是非负整数（`0` 表示关闭最低额度）；缺失或为空白时使用默认值 `15`；非整数或负数则回退到 `15` 并在日志中警告。旧配置文件没有这个键时按默认 `15` 处理，不会自动改写配置文件。
+- 降低百分比会立即让已有计数达到或超过新上限的区块进入封禁状态；基线不受影响。最低额度只参与上限计算，不会单独显示在 `status`、`list` 或 actionbar 中。
 - 旧版的固定条数键 `break-limit` / `place-limit` 已不再使用，请改用新的百分比键。
 
 ## 命令
@@ -138,10 +141,12 @@ place-limit-percent=0.25
 - 构建：`./gradlew build`。产物在 `build/libs/world-instability-1.0.0.jar`，并带 sources jar。
 - 需要 Java 21 运行游戏；生成的目标字节码为 Java 21。当前模板的 Fabric Loom 1.20.2 构建插件本身要求 Gradle 使用 **JDK 25** 启动（仓库 CI 的 `setup-java` 已使用 25）。用 Java 21 启动 Gradle 会得到“Dependency requires at least JVM runtime version 25”的构建错误。
 - 运行时依赖：Fabric Loader `>=0.20.1`、Fabric API for 1.21.11、Minecraft `1.21.11`、Java `>=21`。
-- 测试：`./gradlew test`，共 27 个 JUnit 测试，覆盖比例/取整与溢出边界、分母方块筛选（空气、不可破坏方块、流体/植物）、原始基线持久化及重置保留、计数台账与 NBT 编解码、按区块/维度隔离、门、床、高花、小型垂滴叶和瓶子草（pitcher crop）的落位计算、“最近 10 个”排序、10 条分页和距离/类型优先规则，以及 actionbar 预警的严格 80% 阈值、零上限处理、任一计数触发及消息内容。
+- 测试：`./gradlew test`，共 28 个 JUnit 测试，覆盖比例/取整与溢出边界、最低额度对破坏/放置两项的抬升与 `0` 关闭、最低额度配置解析/非法回退、分母方块筛选（空气、不可破坏方块、流体/植物）、原始基线持久化及重置保留、计数台账与 NBT 编解码、按区块/维度隔离、门、床、高花、小型垂滴叶和瓶子草（pitcher crop）的落位计算、“最近 10 个”排序、10 条分页和距离/类型优先规则，以及 actionbar 预警的严格 80% 阈值、零上限处理、任一计数触发及消息内容。
 - 开发时用临时集成测试在真实 1.21.11 开发服务端验证了 **80 项交互**：新区块生成完成时冻结基线（生成后先改 16 格再查询，仍保持生成时值）、按百分比计算的破坏/放置上限、跨玩家共享、限额拒绝、补救动作、非玩家移除回收、双格门、重启持久化与重置命令。该临时 harness 已移除，不随 jar 发布。
+- 上述 80 项交互、可视化和 actionbar 的早期集成验证是在引入 `minimum-limit` 之前完成的（当时的小上限临时配置等价于现在设置 `minimum-limit=0`）；加入最低额度后的配置与计算由新增单元测试和下面独立服务端验证覆盖。
 - 可视化另用临时集成测试验证（已移除，不随 jar 发布）：第 1 页 10 个标记为 8 个青色石头（待回收）+ 2 个红色泥土（待修复），第 2 页（`show 2`）为 10 个红色泥土并替换旧标记；越界页码不改变已有标记；实体 NBT 中 `Pos`、`block_state`、`Glowing`、`glow_color_override`、`transformation` 正确；`shouldBeSaved=false`；约 10 秒后自动清零；`save-all flush` 前主动清除；重置后空列表清除标记。最终仍以客户端实际画面为准。
 - Actionbar 预警另用临时集成测试验证（已移除，不随 jar 发布；临时把两项上限调成 10，用一个捕获 `sendSystemMessage(..., true)` 的 FakePlayer 加入玩家列表）：8/10（恰好 80%）不显示；9/10 起开始发送，且每 10 tick 重发；破坏与放置同时达到 9/10 时两项都出现在消息中；重置后、移出区块后下一 tick 收到空 actionbar 清除，移回后恢复；额度已满被拒绝时先显示拒绝提示，20 tick 后恢复预警；多轮等待中预警持续按 10 tick 刷新。
+- 最低额度配置用隔离的开发服务端实际验证过（临时目录已清理）：新生成的默认配置文件包含 `minimum-limit=15`；旧配置缺少该键时仍按 15 计算（`0.04%` 算出的 10 被抬到 15）；`minimum-limit=0` 时上限恢复为 10；`minimum-limit=20` 时两项上限均为 20；`minimum-limit=abc` 时回退到 15 并在日志中警告。`minimum-limit` 的值未加入任何游戏内显示文本。
 - 发布 jar 用官方 Fabric Installer 在 **Java 21** 的独立生产服务端上启动验证过：模组正常加载、Mixin 正常应用、`/worldinstability status` 与新的列表/发光命令可响应，并能正常保存和停服。
 
 ## 自动发布（GitHub Release）
@@ -170,7 +175,7 @@ place-limit-percent=0.25
 - `WorldInstability`：初始化、事件与服务器生命周期（含 `CHUNK_GENERATE` / `CHUNK_LOAD` 基线捕获）。
 - `InstabilityManager`：分母统计、比例换算、限额判断、放置计划与提交、周期校验、反馈与重同步、actionbar 低额度预警。
 - `InstabilitySavedData`：原有方块数基线、活跃记录台账、Codec 与持久化。
-- `InstabilityConfig`：百分比配置加载、整数比例换算与默认文件生成。
+- `InstabilityConfig`：百分比与最低额度配置加载、整数比例换算与默认文件生成。
 - `MarkerManager`：列表页的临时发光 `BlockDisplay` 标记、生命周期与清理。
 - `InstabilityCommands`：`/worldinstability` 的查询、列表/发光与重置命令。
 - `mixin/BlockItemPlacementMixin`：在 `BlockItem.place` 写入世界前拦截并记录放置。
