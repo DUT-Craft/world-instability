@@ -144,6 +144,27 @@ place-limit-percent=0.25
 - Actionbar 预警另用临时集成测试验证（已移除，不随 jar 发布；临时把两项上限调成 10，用一个捕获 `sendSystemMessage(..., true)` 的 FakePlayer 加入玩家列表）：8/10（恰好 80%）不显示；9/10 起开始发送，且每 10 tick 重发；破坏与放置同时达到 9/10 时两项都出现在消息中；重置后、移出区块后下一 tick 收到空 actionbar 清除，移回后恢复；额度已满被拒绝时先显示拒绝提示，20 tick 后恢复预警；多轮等待中预警持续按 10 tick 刷新。
 - 发布 jar 用官方 Fabric Installer 在 **Java 21** 的独立生产服务端上启动验证过：模组正常加载、Mixin 正常应用、`/worldinstability status` 与新的列表/发光命令可响应，并能正常保存和停服。
 
+## 自动发布（GitHub Release）
+
+仓库包含两个 GitHub Actions 工作流：
+
+- `build.yml`：在 push 到分支或提交 PR 时运行，检查 Gradle Wrapper、构建并运行全部测试，把 `build/libs/` 上传为该次运行的 Artifacts；不会发版。
+- `release.yml`：只在推送 `v*` 标签时运行。它会重新构建并跑测试，校验标签版本与 `gradle.properties` 的 `version` 一致，然后自动创建 GitHub Release，上传主 jar 和 sources jar（发布说明由 GitHub 自动生成；同一标签重复运行时更新该 Release 的附件）。
+
+发版步骤：
+
+1. 把 `gradle.properties` 里的 `version` 改成新版本（例如 `1.0.1`）并提交；
+2. 创建并推送同名标签：
+
+   ```bash
+   git tag v1.0.1
+   git push origin v1.0.1
+   ```
+
+3. 在仓库 Actions 页查看 `release` 工作流；成功后到 Releases 页即可看到新版本。
+
+要求：仓库的 Actions 可用，并允许 `GITHUB_TOKEN` 写入仓库内容（工作流已声明 `permissions: contents: write`；若组织策略强制只读，需要在仓库设置里放开）。不需要额外 Secrets；该工作流只发 GitHub Release，不会自动上传 Modrinth 或 CurseForge。
+
 ## 项目结构
 
 - `WorldInstability`：初始化、事件与服务器生命周期（含 `CHUNK_GENERATE` / `CHUNK_LOAD` 基线捕获）。
