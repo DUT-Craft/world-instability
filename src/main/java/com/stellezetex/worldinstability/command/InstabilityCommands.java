@@ -39,6 +39,8 @@ import net.minecraft.world.phys.Vec3;
  *     <li>{@code /worldinstability list [page]} – nearest 10 records (page size 10), also spawns
  *         temporary glow markers visible to all players</li>
  *     <li>{@code /worldinstability show [page]} – alias of {@code list}</li>
+ *     <li>{@code /worldinstability reload} – re-read the config file without restarting
+ *         (permission level 2)</li>
  *     <li>{@code /worldinstability reset} – clear the current chunk (permission level 2)</li>
  *     <li>{@code /worldinstability reset all} – clear every chunk (permission level 2)</li>
  * </ul>
@@ -61,6 +63,9 @@ public final class InstabilityCommands {
 						.executes(context -> visualize(context, 1))
 						.then(Commands.argument("page", IntegerArgumentType.integer(1))
 								.executes(context -> visualize(context, IntegerArgumentType.getInteger(context, "page")))))
+				.then(Commands.literal("reload")
+						.requires(source -> source.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER))
+						.executes(InstabilityCommands::reloadConfig))
 				.then(Commands.literal("reset")
 						.requires(source -> source.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER))
 						.executes(InstabilityCommands::resetCurrentChunk)
@@ -88,9 +93,7 @@ public final class InstabilityCommands {
 		message.append("区块 ").append(key.dimension())
 				.append(" [").append(key.chunkX()).append(", ").append(key.chunkZ()).append("]")
 				.append("（全服共享，原有方块 ").append(status.originalBlockCount())
-				.append("；破坏上限 ").append(InstabilityConfig.formatPercent(config.breakBasisPoints()))
-				.append("%，放置上限 ").append(InstabilityConfig.formatPercent(config.placeBasisPoints()))
-				.append("%）: ")
+				.append("；").append(config.limitRuleSummary()).append("）: ")
 				.append("自然破坏 ").append(status.breakCount()).append('/').append(status.breakLimit());
 		if (status.breaksBlocked()) {
 			message.append("（破坏额度已满）");
@@ -151,12 +154,19 @@ public final class InstabilityCommands {
 
 		message.append(Component.literal("区块 " + key.dimension() + " [" + key.chunkX() + ", " + key.chunkZ()
 				+ "]（全服共享）\n").withStyle(ChatFormatting.GOLD));
-		message.append(Component.literal("原有方块 " + status.originalBlockCount()
-				+ " · 破坏 " + status.breakCount() + "/" + status.breakLimit()
-				+ "（上限 " + InstabilityConfig.formatPercent(config.breakBasisPoints()) + "%）"
-				+ " · 放置 " + status.placementCount() + "/" + status.placeLimit()
-				+ "（上限 " + InstabilityConfig.formatPercent(config.placeBasisPoints()) + "%）\n")
-				.withStyle(ChatFormatting.GRAY));
+		String limitLine;
+		if (config.usesLogFormula()) {
+			limitLine = "原有方块 " + status.originalBlockCount()
+					+ " · 上限按对数曲线计算 · 破坏 " + status.breakCount() + "/" + status.breakLimit()
+					+ " · 放置 " + status.placementCount() + "/" + status.placeLimit() + "\n";
+		} else {
+			limitLine = "原有方块 " + status.originalBlockCount()
+					+ " · 破坏 " + status.breakCount() + "/" + status.breakLimit()
+					+ "（上限 " + InstabilityConfig.formatPercent(config.breakBasisPoints()) + "%）"
+					+ " · 放置 " + status.placementCount() + "/" + status.placeLimit()
+					+ "（上限 " + InstabilityConfig.formatPercent(config.placeBasisPoints()) + "%）\n";
+		}
+		message.append(Component.literal(limitLine).withStyle(ChatFormatting.GRAY));
 		message.append(Component.literal("按距触发点的距离由近到远，第 " + page + "/" + totalPages
 				+ " 页，共 " + totalRecords + " 条记录：\n").withStyle(ChatFormatting.GRAY));
 
@@ -226,6 +236,14 @@ public final class InstabilityCommands {
 				: "区块 " + key.dimension() + " [" + key.chunkX() + ", " + key.chunkZ() + "] 没有需要清空的记录。";
 		source.sendSuccess(() -> Component.literal(text), false);
 		return cleared ? 1 : 0;
+	}
+
+	private static int reloadConfig(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
+		InstabilityManager manager = requireManager();
+		manager.reloadConfig(WorldInstability.LOGGER);
+		context.getSource().sendSuccess(
+				() -> Component.literal("World Instability 配置已重新加载，新参数立即生效。"), false);
+		return 1;
 	}
 
 	private static int resetAll(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {

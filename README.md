@@ -1,8 +1,10 @@
 # World Instability
 
-适用于 **Minecraft 1.21.11 / Fabric** 的纯服务端逻辑模组：按**维度 + 区块**记录玩家直接破坏的自然方块和玩家直接放置的方块。每个区块的两项计数上限不是固定数字，而是该区块**生成完成时原有方块数**的可配置百分比；达到上限后，所有玩家在该区块内的对应行为会被禁止，直到台账被修复或回收。
+适用于 **Minecraft 1.21.11 / Fabric** 的纯服务端逻辑模组：按**维度 + 区块**记录玩家直接破坏的自然方块和玩家直接放置的方块。每个区块的两项计数上限不是固定数字，而是按该区块**生成完成时原有方块数**通过可配置公式计算（默认按百分比，也可切换为对数曲线）；达到上限后，所有玩家在该区块内的对应行为会被禁止，直到台账被修复或回收。
 
 模组没有任何客户端入口、客户端 Mixin 或网络包。装在专用服务端即可，客户端无需安装；也兼容单人/局域网。
+
+配置支持游戏进行中热更新：修改 `config/world-instability.properties` 后执行 `/worldinstability reload` 立即生效，无需重启。
 
 另提供可视化命令：任何玩家都可以用 `/worldinstability list [页码]`（别名 `/show`）查看执行位置所在区块按距离排序的记录，每页 10 条；同时在该页的 10 个位置生成所有附近玩家都能看到的临时发光幽灵方块标记。
 
@@ -10,17 +12,20 @@
 
 ## 行为规则
 
-### 共享计数与比例上限
+### 共享计数与上限公式
 
 - 每个维度、每个区块（`x >> 4, z >> 4`）有两份由**全服所有玩家共享**的计数：`自然破坏` 和 `玩家放置`。
 - 计数按**方块所在区块**归属，不是按玩家站立的区块，也不按玩家 UUID 分开。
-- 某区块某项的上限为：
+- 某区块某项的上限按 `limit-formula` 选择以下两种公式之一（默认 `percent`）：
 
   ```text
-  上限 = max(minimum-limit, floor(原有方块数 × 该项百分比 / 100))
+  percent（默认）: 上限 = max(minimum-limit, floor(原有方块数 × 该项百分比 / 100))
+  log:            上限 = max(minimum-limit, floor(log-scale × ln(1 + 原有方块数) / ln(log-base) + log-offset))
   ```
 
-  百分比最小步进为 0.01%，最大 100%，百分比部分向下取整；之后与 `minimum-limit`（默认 15）取较大值，所以最终上限不会低于最低额度（把 `minimum-limit` 设为 0 可关闭下限）。
+  - `percent` 模式：`break-limit-percent` / `place-limit-percent` 分别控制破坏与放置；百分比最小步进 0.01%，最大 100%，百分比部分向下取整。
+  - `log` 模式：破坏与放置共用同一条对数曲线，两个百分比键不参与计算。`log-base` 是底数（> 1，默认 10），`log-scale` 是系数（≥ 0，默认 15），`log-offset` 是偏移（可为负，默认 0）；结果向下取整。
+  - 两种模式最终都与 `minimum-limit`（默认 15）取较大值，因此上限不会低于最低额度（把 `minimum-limit` 设为 0 可关闭下限）。原有方块数为 0 时，`log` 模式的对数项为 0。
 - 某个区块的额度用满后，只限制**该区块内**的行为；其他区块不受影响。
 - 破坏侧在计数已经达到上限时拒绝下一次自然破坏；放置侧若本次放置会让计数超过上限，则整次放置被拒绝。
 
@@ -30,7 +35,7 @@
   - 空气：`air`、`cave_air`、`void_air` 等 `BlockState.isAir()` 为真的方块。
   - 无法破坏：破坏速度（destroy speed）为负的方块，例如基岩、屏障、命令方块、结构方块、末地传送门框架等。
   - 其余方块都计入，包括水/岩浆等流体、植物、农作物、树叶、雪层等。
-- 基线按“维度 + 区块坐标”存放在世界存档中，**之后不随方块被破坏、放置或自然变化而改变**。修改百分比不需要重新统计。
+- 基线按“维度 + 区块坐标”存放在世界存档中，**之后不随方块被破坏、放置或自然变化而改变**。修改上限参数不需要重新统计。
 - 新生成区块由 Fabric 的 `CHUNK_GENERATE` / `CHUNK_LOAD` 事件在生成完成后立即统计并保存。
 - 对于模组加入前已经存在的旧区块，无法恢复真正意义上的“生成完成时”状态：会在首次加载/首次需要时按当时状态统计并作为基线保存。已提前生成的出生点区块同理（若未赶上事件）。
 - `/worldinstability reset` 只清空破坏/放置记录，**不会删除基线**。
@@ -87,24 +92,36 @@
 break-limit-percent=0.25
 place-limit-percent=0.25
 minimum-limit=15
+limit-formula=percent
+log-base=10
+log-scale=15
+log-offset=0
 ```
 
-- `break-limit-percent`：单个维度、单个区块中，尚未修复的自然破坏记录上限占原有方块数的百分比。
-- `place-limit-percent`：单个维度、单个区块中，活跃的玩家放置记录上限占原有方块数的百分比。
-- `minimum-limit`：破坏和放置两项额度共用的最低值，默认 `15`。最终上限为 `max(minimum-limit, floor(原有方块数 × 百分比 / 100))`；无论百分比算出的结果多小，两项额度都不会低于它。
-- 默认值 `0.25%` 约相当于此前固定 64 条默认值的量级（例如 25,129 个原有方块的 0.25% 向下取整为 62）。
-- `break-limit-percent` 和 `place-limit-percent` 可填 `0.01` 到 `100` 之间的数，最多两位小数；否则回退到默认值并在日志中警告。修改后需要重启服务端。
-- `minimum-limit` 必须是非负整数（`0` 表示关闭最低额度）；缺失或为空白时使用默认值 `15`；非整数或负数则回退到 `15` 并在日志中警告。旧配置文件没有这个键时按默认 `15` 处理，不会自动改写配置文件。
-- 降低百分比会立即让已有计数达到或超过新上限的区块进入封禁状态；基线不受影响。最低额度只参与上限计算，不会单独显示在 `status`、`list` 或 actionbar 中。
-- 旧版的固定条数键 `break-limit` / `place-limit` 已不再使用，请改用新的百分比键。
+- `break-limit-percent` / `place-limit-percent`：`percent` 模式下，单个维度、单个区块中尚未修复的自然破坏记录 / 活跃玩家放置记录的上限占原有方块数的百分比。可填 `0.01` 到 `100`，最多两位小数；非法值回退默认 `0.25%` 并警告。默认 `0.25%` 约相当于此前固定 64 条默认值的量级（例如 25,129 个原有方块的 0.25% 向下取整为 62）。`log` 模式下这两个键不参与计算。
+- `minimum-limit`：破坏和放置两项额度共用的最低值，默认 `15`，两种公式都会与它取较大值。必须是非负整数（`0` 表示关闭最低额度）；缺失或为空白时使用默认值 `15`；非整数或负数回退到 `15` 并警告。它只参与上限计算，不会单独显示在 `status`、`list` 或 actionbar 中。
+- `limit-formula`：上限计算公式，`percent`（默认）或 `log`。缺失时按 `percent`；其他值回退到 `percent` 并警告。
+- `log-base`：对数底数，默认 `10`，必须是大于 `1` 的有限小数；非法值回退到 `10` 并警告。
+- `log-scale`：对数系数，默认 `15`，必须是大于等于 `0` 的有限小数；非法值回退到 `15` 并警告。
+- `log-offset`：对数偏移，默认 `0`，可为负数，必须是有限小数；非法值回退到 `0` 并警告。
+- 旧配置文件缺少这些新键时按默认值处理：`minimum-limit=15`、`limit-formula=percent`、`log-base=10`、`log-scale=15`、`log-offset=0`；不会自动改写旧文件。旧版的固定条数键 `break-limit` / `place-limit` 已不再使用。
+- 修改配置文件后**无需重启**：保存文件，然后执行 `/worldinstability reload` 即可热更新，详见下文。
+
+### 热更新配置
+
+- 编辑 `config/world-instability.properties` 后，在游戏内或控制台/RCON 执行 `/worldinstability reload`（权限等级 2）。修改文件本身不会自动触发重载。
+- 重载会一次应用所有参数（百分比、`minimum-limit`、`limit-formula` 和三个 log 参数）。已有基线、破坏/放置记录和发光标记不会因重载被清空。
+- 新上限立即用于后续判断与显示：`status` / `list` 立刻反映新规则；actionbar 预警在下一 tick 按新上限重新计算。降低上限可能让已有计数立刻达到或超过上限并进入封禁，提高上限则可能立刻解封。
+- 无效值会按上面的规则回退默认并在日志中警告；文件缺失时按首次启动逻辑重新生成默认配置。
 
 ## 命令
 
 | 命令 | 权限 | 说明 |
 |---|---|---|
-| `/worldinstability status` | 所有玩家 | 查看命令执行位置所在区块的原有方块数、百分比上限、全服共享计数和是否已满 |
+| `/worldinstability status` | 所有玩家 | 查看命令执行位置所在区块的原有方块数、当前上限规则（百分比或对数曲线）、全服共享计数和是否已满 |
 | `/worldinstability list [page]` | 所有玩家 | 列出执行位置所在区块按距离排序的第 `page` 页（每页 10 条，默认第 1 页），并为该页 10 个位置生成全附近可见的发光标记；页码从 1 开始 |
 | `/worldinstability show [page]` | 所有玩家 | `list` 的别名，行为相同 |
+| `/worldinstability reload` | 权限等级 2（OP） | 重新读取 `config/world-instability.properties` 并立即应用所有新参数；无需重启 |
 | `/worldinstability reset` | 权限等级 2（OP） | 清空执行位置所在区块的全部破坏/放置记录（保留原有方块数基线） |
 | `/worldinstability reset all` | 权限等级 2（OP） | 清空整个服务器的全部记录（保留所有基线） |
 
@@ -141,12 +158,13 @@ minimum-limit=15
 - 构建：`./gradlew build`。产物在 `build/libs/world-instability-1.0.0.jar`，并带 sources jar。
 - 需要 Java 21 运行游戏；生成的目标字节码为 Java 21。当前模板的 Fabric Loom 1.20.2 构建插件本身要求 Gradle 使用 **JDK 25** 启动（仓库 CI 的 `setup-java` 已使用 25）。用 Java 21 启动 Gradle 会得到“Dependency requires at least JVM runtime version 25”的构建错误。
 - 运行时依赖：Fabric Loader `>=0.20.1`、Fabric API for 1.21.11、Minecraft `1.21.11`、Java `>=21`。
-- 测试：`./gradlew test`，共 28 个 JUnit 测试，覆盖比例/取整与溢出边界、最低额度对破坏/放置两项的抬升与 `0` 关闭、最低额度配置解析/非法回退、分母方块筛选（空气、不可破坏方块、流体/植物）、原始基线持久化及重置保留、计数台账与 NBT 编解码、按区块/维度隔离、门、床、高花、小型垂滴叶和瓶子草（pitcher crop）的落位计算、“最近 10 个”排序、10 条分页和距离/类型优先规则，以及 actionbar 预警的严格 80% 阈值、零上限处理、任一计数触发及消息内容。
+- 测试：`./gradlew test`，共 35 个 JUnit 测试，覆盖比例/取整与溢出边界、最低额度对破坏/放置两项的抬升与 `0` 关闭、百分比与对数公式计算（默认与自定义 base/scale/offset、最低额度、整数边界与溢出）、上限公式及参数解析/非法回退、分母方块筛选（空气、不可破坏方块、流体/植物）、原始基线持久化及重置保留、计数台账与 NBT 编解码、按区块/维度隔离、门、床、高花、小型垂滴叶和瓶子草（pitcher crop）的落位计算、“最近 10 个”排序、10 条分页和距离/类型优先规则，以及 actionbar 预警的严格 80% 阈值、零上限处理、任一计数触发及消息内容。
 - 开发时用临时集成测试在真实 1.21.11 开发服务端验证了 **80 项交互**：新区块生成完成时冻结基线（生成后先改 16 格再查询，仍保持生成时值）、按百分比计算的破坏/放置上限、跨玩家共享、限额拒绝、补救动作、非玩家移除回收、双格门、重启持久化与重置命令。该临时 harness 已移除，不随 jar 发布。
 - 上述 80 项交互、可视化和 actionbar 的早期集成验证是在引入 `minimum-limit` 之前完成的（当时的小上限临时配置等价于现在设置 `minimum-limit=0`）；加入最低额度后的配置与计算由新增单元测试和下面独立服务端验证覆盖。
 - 可视化另用临时集成测试验证（已移除，不随 jar 发布）：第 1 页 10 个标记为 8 个青色石头（待回收）+ 2 个红色泥土（待修复），第 2 页（`show 2`）为 10 个红色泥土并替换旧标记；越界页码不改变已有标记；实体 NBT 中 `Pos`、`block_state`、`Glowing`、`glow_color_override`、`transformation` 正确；`shouldBeSaved=false`；约 10 秒后自动清零；`save-all flush` 前主动清除；重置后空列表清除标记。最终仍以客户端实际画面为准。
 - Actionbar 预警另用临时集成测试验证（已移除，不随 jar 发布；临时把两项上限调成 10，用一个捕获 `sendSystemMessage(..., true)` 的 FakePlayer 加入玩家列表）：8/10（恰好 80%）不显示；9/10 起开始发送，且每 10 tick 重发；破坏与放置同时达到 9/10 时两项都出现在消息中；重置后、移出区块后下一 tick 收到空 actionbar 清除，移回后恢复；额度已满被拒绝时先显示拒绝提示，20 tick 后恢复预警；多轮等待中预警持续按 10 tick 刷新。
 - 最低额度配置用隔离的开发服务端实际验证过（临时目录已清理）：新生成的默认配置文件包含 `minimum-limit=15`；旧配置缺少该键时仍按 15 计算（`0.04%` 算出的 10 被抬到 15）；`minimum-limit=0` 时上限恢复为 10；`minimum-limit=20` 时两项上限均为 20；`minimum-limit=abc` 时回退到 15 并在日志中警告。`minimum-limit` 的值未加入任何游戏内显示文本。
+- 对数曲线与配置热更新用隔离的开发服务端实际验证过（临时目录已清理）：新生成配置包含 `limit-formula=percent`、`log-base=10`、`log-scale=15`、`log-offset=0`；从 `0.04%` + `minimum-limit=15` 的百分比配置热执行 `/worldinstability reload` 切到 `log`（base=10, scale=15, offset=0）后，原有 25010 方块的区块上限由 15/15 变为 65/65；再次热更新为 base=2、scale=10、offset=2 后变为 148/148；再热更新回 `percent`（破坏 0.1%、放置 0.04%、minimum-limit=20）后变为 25/20；以 log 配置重启后启动日志显示 log 参数且上限仍为 65/65。`status` 在 percent 模式仍显示百分比，在 log 模式显示“上限按对数曲线计算”。
 - 发布 jar 用官方 Fabric Installer 在 **Java 21** 的独立生产服务端上启动验证过：模组正常加载、Mixin 正常应用、`/worldinstability status` 与新的列表/发光命令可响应，并能正常保存和停服。
 
 ## 自动发布（GitHub Release）
@@ -173,11 +191,11 @@ minimum-limit=15
 ## 项目结构
 
 - `WorldInstability`：初始化、事件与服务器生命周期（含 `CHUNK_GENERATE` / `CHUNK_LOAD` 基线捕获）。
-- `InstabilityManager`：分母统计、比例换算、限额判断、放置计划与提交、周期校验、反馈与重同步、actionbar 低额度预警。
+- `InstabilityManager`：分母统计、比例换算、限额判断、放置计划与提交、周期校验、反馈与重同步、actionbar 低额度预警、配置热重载。
 - `InstabilitySavedData`：原有方块数基线、活跃记录台账、Codec 与持久化。
-- `InstabilityConfig`：百分比与最低额度配置加载、整数比例换算与默认文件生成。
+- `InstabilityConfig`：百分比/对数曲线/最低额度配置加载与校验、上限换算与默认文件生成。
 - `MarkerManager`：列表页的临时发光 `BlockDisplay` 标记、生命周期与清理。
-- `InstabilityCommands`：`/worldinstability` 的查询、列表/发光与重置命令。
+- `InstabilityCommands`：`/worldinstability` 的查询、列表/发光、热重载与重置命令。
 - `mixin/BlockItemPlacementMixin`：在 `BlockItem.place` 写入世界前拦截并记录放置。
 - `mixin/DisplayAccessor`、`mixin/BlockDisplayAccessor`：调用 `Display` / `BlockDisplay` 的私有 setter 以设置标记模型、变换和发光颜色。
 

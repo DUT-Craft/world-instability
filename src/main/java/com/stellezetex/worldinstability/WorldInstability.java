@@ -74,8 +74,14 @@ public class WorldInstability implements ModInitializer {
 				current = new InstabilityManager(server, config);
 				manager = current;
 			}
-			LOGGER.info("World Instability ready: shared per-chunk limits break={}%, place={}% of original chunk blocks.",
-					config.breakPercent(), config.placePercent());
+			if (config.usesLogFormula()) {
+				InstabilityConfig.LogCurve curve = config.logCurve();
+				LOGGER.info("World Instability ready: shared per-chunk limits use log formula (base={}, scale={}, offset={}).",
+						curve.base(), curve.scale(), curve.offset());
+			} else {
+				LOGGER.info("World Instability ready: shared per-chunk limits break={}%, place={}% of original chunk blocks.",
+						config.breakPercent(), config.placePercent());
+			}
 		});
 		// Temporary marker entities must never be written to the world save.
 		ServerLifecycleEvents.BEFORE_SAVE.register((server, flush, force) -> {

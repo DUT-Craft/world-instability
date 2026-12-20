@@ -37,6 +37,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.phys.Vec3;
+import org.slf4j.Logger;
 
 /**
  * Enforces the two shared, per-chunk quotas and owns the interactions with the server world.
@@ -54,7 +55,7 @@ public final class InstabilityManager {
 	private static final int ACTIONBAR_WARNING_PERCENT = 80;
 
 	private final MinecraftServer server;
-	private final InstabilityConfig config;
+	private volatile InstabilityConfig config;
 	private final InstabilitySavedData data;
 	private final MarkerManager markers;
 	private final Map<UUID, Long> lastNoticeTicks = new HashMap<>();
@@ -70,6 +71,18 @@ public final class InstabilityManager {
 
 	public InstabilityConfig config() {
 		return this.config;
+	}
+
+	/**
+	 * Re-reads the configuration file and swaps the live config in place. All quota
+	 * calculations, displays, and actionbar warnings use the new values from the next call
+	 * onwards; records and baselines are left untouched.
+	 */
+	public InstabilityConfig reloadConfig(Logger logger) {
+		InstabilityConfig reloaded = InstabilityConfig.load(logger);
+		this.config = reloaded;
+		logger.info("World Instability configuration reloaded.");
+		return reloaded;
 	}
 
 	/**
