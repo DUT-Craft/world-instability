@@ -1,0 +1,31 @@
+{
+	"schemaVersion": 1,
+	"id": "world-instability",
+	"version": "${version}",
+	"name": "World Instability",
+	"description": "Server-authoritative per-chunk quotas for direct player block breaking and placement. Counts are shared by all players.",
+	"authors": [
+		"DUT Craft"
+	],
+	"contact": {
+		"homepage": "https://github.com/DUT-Craft/world-instability",
+		"sources": "https://github.com/DUT-Craft/world-instability"
+	},
+	"license": "CC0-1.0",
+	"icon": "assets/world-instability/icon.png",
+	"environment": "*",
+	"entrypoints": {
+		"main": [
+			"com.stellezetex.worldinstability.WorldInstability"
+		]
+	},
+	"mixins": [
+		"world-instability.mixins.json"
+	],
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "~1.21.11",
+		"java": ">=21",
+		"fabric-api": "*"
+	}
+}

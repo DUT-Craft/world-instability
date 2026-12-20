@@ -1,0 +1,16 @@
+{
+	"required": true,
+	"package": "com.stellezetex.worldinstability.mixin",
+	"compatibilityLevel": "JAVA_21",
+	"mixins": [
+		"BlockItemPlacementMixin",
+		"BlockDisplayAccessor",
+		"DisplayAccessor"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	},
+	"overwrites": {
+		"requireAnnotations": true
+	}
+}
